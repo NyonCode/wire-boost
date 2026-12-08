@@ -29,6 +29,27 @@ host that renders a form — a standalone component and a table action modal ali
 Each is a roundtrip, and the server's re-render is the authority on what the list
 now contains.
 
+**Those calls do only what the repeater offers.** Each names its repeater by a
+state path the browser sends, so the server resolves that path to a repeater the
+user can see — not hidden, not inside a hidden layout — and checks the matching
+switch before it changes anything: the repeater must be enabled, and add and
+duplicate need `addable()` and room below `maxItems()`, remove needs
+`deletable()` (`minItems()` is held by validation on save), a move needs `reorderable()`, a
+duplicate `cloneable()`. A Builder adds only a block type it declares. A path that
+names no repeater of the form changes nothing at all. Hiding a button is no
+longer the only thing keeping a row from being added.
+
+**A hidden or disabled repeater keeps its rows.** On save, a repeater the user
+could not see or edit takes nothing from the browser — for a relationship
+repeater that means its child rows are left exactly as they are, rather than
+synced to whatever came back. A disabled repeater also disables the inputs of
+every row. `->dehydrated()` opts a disabled repeater back in, as it does a field;
+see [Save Lifecycle](../save-lifecycle.md#fields-the-user-could-not-edit).
+
+**A repeater inside a row is a repeater, not a layout.** Its rules are keyed at
+its own depth (`contacts.*.phones.*.number`), and its rows are dehydrated
+recursively, so an upload in a nested row is stored like one at the top level.
+
 **A new row starts with its fields' defaults.** `addRepeaterItem` seeds the row
 with every `->default()` its fields declare — through layouts, an enum default as
 its value — and leaves out a field that declares none. Defaults only, not the
@@ -53,7 +74,8 @@ primary key, and the save handler matches on it — two rows holding the same ke
 would both `fill()->save()` the same record, the second overwriting the first,
 and one of the two would be gone on reload. `cloneable()` therefore removes
 [`itemKeyName()`](#duplicating-a-row) (`id` by default) from the copy, so it
-saves as a new child.
+saves as a new child. The key name is the repeater's own setting; a name the
+request passes along is ignored.
 
 **The expansion policy decides how a row *first* renders.** It is not re-imposed
 on every re-render: with `expandLast()`, adding a row opens the new one and
@@ -76,12 +98,24 @@ gesture and asserts the state after the roundtrip.
 ## Basic Usage
 
 ```php
-Repeater::make('contacts')
+Section::make('Contacts')
+    ->description('Nested array state with add, remove, and reorder controls.')
     ->schema([
-        TextInput::make('name')->required(),
-        TextInput::make('email')->email(),
+        Repeater::make('contacts')                                       // [tl! focus:start]
+            ->schema([
+                Grid::make()->columns(2)->schema([
+                    TextInput::make('label')->label('Label')->required(),
+                    TextInput::make('value')->label('Value')->required(),
+                ]),
+            ])
+            ->reorderable()
+            ->collapsible()
+            ->minItems(1)
+            ->addButtonLabel('Add contact'),                             // [tl! focus:end]
     ])
 ```
+
+<!-- preview: forms-repeater -->
 
 ## Relationship Mode
 
@@ -189,7 +223,45 @@ Repeater::make('contacts')
 
 In the [table layout](#table-layout) the name gets a column of its own, headed
 once — and only when `itemLabel()` was configured at all, so a closure that
-resolves to nothing for one row does not make the heading come and go.
+resolves to nothing for one row does not make the heading come and go. Both
+layouts, with every row control switched on and only the last card open:
+
+```php
+Section::make('Contacts')
+    ->description('Named rows, duplication, keyboard moves, and only the last row open.')
+    ->compact()
+    ->schema([
+        Repeater::make('contacts')
+            ->schema([
+                Grid::make()->columns(2)->schema([
+                    TextInput::make('label')->label('Label')->required(),
+                    TextInput::make('value')->label('Value')->required(),
+                ]),
+            ])
+            ->reorderable()
+            ->cloneable()
+            ->expandLast()
+            ->itemLabel(fn (array $state) => $state['label'] ?? null)          // [tl! focus]
+            ->addButtonLabel('Add contact'),
+    ]),
+Section::make('Invoice lines')
+    ->description('The same controls in the table layout, where the name gets its own column.')
+    ->schema([
+        Repeater::make('lines')
+            ->table()
+            ->reorderable()
+            ->cloneable()
+            ->itemLabel(fn (array $state) => $state['description'] ?? null)    // [tl! focus]
+            ->addButtonLabel('Add line')
+            ->schema([
+                TextInput::make('description')->label('Description'),
+                TextInput::make('quantity')->label('Qty'),
+                TextInput::make('amount')->label('Amount'),
+            ]),
+    ]),
+```
+
+<!-- preview: forms-repeater-controls -->
 
 ## Limits And Emptiness
 
@@ -198,7 +270,7 @@ Repeater::make('contacts')
     ->minItems(1)                     // the remove button disappears at the floor
     ->maxItems(10)                    // the add button disappears at the ceiling
     ->addButtonLabel('Add contact')
-    ->emptyLabel('No contacts yet')   // shown in place of the rows when there are none
+    ->emptyStateHeading('No contacts yet')   // shown in place of the rows when there are none
 ```
 
 ## Table Layout
@@ -208,15 +280,22 @@ than as a card each. `table()` lays the rows out under one header: same state
 paths, same add/remove/duplicate/reorder wiring, only the arrangement differs.
 
 ```php
-Repeater::make('lines')
-    ->table()
-    ->reorderable()
-    ->cloneable()
+Section::make('Invoice lines')
+    ->description('Short uniform rows, laid out as a table instead of a card per item.')
     ->schema([
-        TextInput::make('description')->label('What'),
-        TextInput::make('amount')->label('How much'),
+        Repeater::make('lines')
+            ->table()                                                    // [tl! focus]
+            ->reorderable()
+            ->addButtonLabel('Add line')
+            ->schema([
+                TextInput::make('description')->label('Description'),
+                TextInput::make('quantity')->label('Qty'),
+                TextInput::make('amount')->label('Amount'),
+            ]),
     ])
 ```
+
+<!-- preview: forms-repeater-table -->
 
 Each schema field becomes a column headed by its own label, and the per-cell
 label is hidden so it is not repeated on every row. Per-item collapsing does not
@@ -264,7 +343,7 @@ class EditInvoice extends Component
                     ->itemLabel(fn (array $state) => $state['description'] ?? null)
                     ->minItems(1)
                     ->maxItems(50)
-                    ->emptyLabel('This invoice has no lines yet')
+                    ->emptyStateHeading('This invoice has no lines yet')
                     ->schema([
                         TextInput::make('description')->label('Description')->required(),
                         TextInput::make('quantity')->label('Qty')->numeric(),
@@ -304,7 +383,7 @@ The repeated-collection surface. Folding vocabulary (`collapsible()`,
 ->itemKeyName(string $name)                            // the key stripped from a duplicate — default 'id'
 ->itemLabel(string|Closure|null $label)                // string | fn(array $state, int $index): ?string
 ->addButtonLabel(?string $label)                       // default __('Add item')
-->emptyLabel(?string $label)                           // default __('No items yet')
+->emptyStateHeading(string|Closure|null $heading)      // default __('No items yet')
 ->minItems(?int $count)
 ->maxItems(?int $count)
 ->disabled(bool|Closure $condition = true)             // switches off add, delete, duplicate and reorder
@@ -318,7 +397,7 @@ The repeated-collection surface. Folding vocabulary (`collapsible()`,
 ->getItemKeyName(): string
 ->getItemLabel(array $itemState, int $index): ?string
 ->hasItemLabel(): bool
-->getEmptyLabel(): string
+->getEmptyStateHeading(): ?string
 ->getItemExpansion(): ItemExpansion                    // All|None|First|Last
 ->isItemCollapsedByDefault(int $index, int $count): bool
 ->isAddable(): bool
@@ -328,6 +407,8 @@ The repeated-collection surface. Folding vocabulary (`collapsible()`,
 ->isTable(): bool
 ->getItemSchema(int $index): array
 ```
+
+`emptyLabel()` / `getEmptyLabel()` are the older names of `emptyStateHeading()` / `getEmptyStateHeading()`; they still work, raise a deprecation notice and are removed in 3.0.
 
 ## When To Use It
 

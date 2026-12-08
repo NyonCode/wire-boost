@@ -19,6 +19,10 @@ Row, header and bulk actions are objects with a fluent API and lifecycle hooks:
   record-less surface (a header action, the table's empty state): a string resolves with or without a
   record, a Closure needs one and stays unresolved — the action then renders as a plain button, not a
   link. `Action::render()` / `getUrl()` therefore take an optional record, matching `RendersAsButton`.
+- An action (and an `ActionGroup`) is `Htmlable`: `toHtml()` is `render()`, so `@{{ $action }}` or an action given to
+  an `EmptyState`'s `actions([...])` draws the button. The button calls `mountAction('name')`, so the click runs only
+  if the host declares that action too — list it in `actions()` on a `WithActions` component (or a panel page's
+  header actions); one that lives only in a slot draws a dead button.
 - **`wire:navigate` is one switch, `config('wire-core.navigate')` (default `true`), owned by
   `Foundation\Routing\ClientNavigation`.** Never hardcode `wire:navigate` on a link in a view: write
   `@@wireNavigate($url)` (second argument = the link's own `?bool`), and redirect with
@@ -57,7 +61,7 @@ Row, header and bulk actions are objects with a fluent API and lifecycle hooks:
 - Color, icon and visibility come from the shared `HasColor`, `HasIcons`, `HasVisibility` concerns.
 - On actions, `->label()`, `->icon()`, `->color()`, `->tooltip()` and `->size()` each accept `string|Closure|null`,
   so they can be computed per row — the Closure receives the record: `->color(fn ($record) => $record->isPaid() ? 'success' : 'danger')`.
-  This differs from table columns, where `->color()` is static and per-state colors use `->colorUsing()` / `->colors()`.
+  Table columns take the same row Closure on `->color()`; per-state colors use `->colorUsing()` / `->colors()`.
 - `->action(fn ($record) => …)` runs the action; the callback receives the current record.
 - Actions are not table-only. Any Livewire component can declare and run them (modal, form, wizard,
   confirmation, full lifecycle) with the `WithActions` trait plus a @verbatim`<x-wire-actions::modal-host />`@endverbatim component —
@@ -70,6 +74,19 @@ Row, header and bulk actions are objects with a fluent API and lifecycle hooks:
   @verbatim`<x-wire-actions::halt-host />`@endverbatim (a host rendering the modal host already draws it).
   The resume is a **method name and scalars**, never a closure — a halt is answered on a later request than
   the one that raised it. Without wire-forms a halt has no fields; its declared rules are still checked.
+- **Authorization is checked when drawn and when called.** `authorize()` / `permission()` / `authorizeUsing()` /
+  record-aware `visible()` decide whether a button is drawn, and the host asks again when a click names the
+  action — on row, bulk, header, page, infolist entry / section header and widget actions, and on
+  `ModalFooterAction` (which takes the same `visible()` / `hidden()` / `disabled()` / `authorize()` vocabulary,
+  judged against the modal's record). `disabled()` is drawn inert and refused. A nested action is reachable only
+  where its parent is runnable. Never rely on hiding a button as the only guard, and never pass a client-sent
+  `confirmed` flag: `executeTableAction()` & co ignore it; PHP callers use the `*WithData()` methods.
+- **Keyboard shortcuts**: `mod` means Ctrl or Cmd; one key press runs one action (the first button to answer
+  claims it); a row action's shortcut answers only on the hovered/focused row and never from a text field.
+- **What the browser can call.** Livewire exposes every public method of a component and its traits. Mark a
+  public method that exists for PHP callers (a job, a test, another class) with
+  `#[\NyonCode\WireCore\Foundation\Attributes\ServerOnly]`: a wire call then fails as an unknown method. The mark
+  holds through overrides. Lock server-decided public properties (record keys, page sizes) with `#[Locked]`.
 
 ### Modals
 
@@ -198,6 +215,8 @@ plugin arriving then is never booted and a module's declarations never reach the
 plugin in a provider's `boot()`, and never defer a provider that registers one. A config entry that cannot be a
 plugin is refused too (blank strings excepted), rather than skipped. `HasDependencies::dependencies()` lists ids that must already be registered —
 checked at registration, so **list a dependency before its dependant in config** or registration throws.
+Register hooks at boot: under Octane a hook registered while serving a request (from `mount()`, a middleware) is
+request-scoped and dropped when the request ends.
 `HasConfiguration` merges `defaultConfig()` under `wire-core.plugins.config.{id}`.
 
 **A hook does nothing until something runs it.** `hook('name', $cb)` stores a callback; behaviour changes only
@@ -292,6 +311,12 @@ bound to **throw** `QueuedActionException`, never to no-op — a silent `$close(
 surfaces weeks later as "the modal never closes". Report back with a notification; that is what the database
 driver is for, since the request that queued the job is gone by then. An action renamed or removed between
 dispatch and run throws too.
+
+**It runs as the user who clicked.** The job carries a `Foundation\Support\QueuedInitiator` (key + guard),
+signs that user in for the job without a session and signs them out however it ends, so `authorize()`, policies,
+`auth()`-reading scopes and the completion notice answer for them. A user who can no longer be signed in makes
+the job throw `QueuedActionException` instead of running as nobody. Only a host with `resolveActionByName()`
+(a table host) can queue; elsewhere `->queue()` throws `QueuedActionException::hostCannotQueue()` in the request.
 
 `RunActionJob` reaches Notifications by class name, not import: both are L2 and the module-layer rule forbids L2→L2 — the
 same soft seam `HasLifecycle::resolveNotificationManagerClass()` uses.
@@ -453,6 +478,12 @@ default, so emptying `wire-core.audit.exclude_columns` does not bring them back.
 application-specific columns on top and accepts `*` (`'billing_*'`). Do not add the credential names
 to it "to be safe"; do add your own (`salary`, `national_id`). The entries are rendered old-value
 beside new-value on the audit module's screen, so anything you leave in is on a page.
+
+To show one record's trail from a table row, add `Audit\Actions\AuditTrailAction::make()` to
+`->actions([...])`: a read-only slide-over of that row's entries, newest first, with only a Close
+button. Its body is `->modalContent()`, which any action can use for read-only markup of its own —
+an `Htmlable`, or a Closure given the record. A modal with only a heading is a confirmation, so
+read-only content goes through `modalContent()` or `infolist()`, never a bare `modalHeading()`.
 
 ### Tours
 

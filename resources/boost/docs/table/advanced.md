@@ -763,7 +763,9 @@ A cache key is two parts: a **namespace** saying which table this is, and a
 and bindings by default, or whatever you pass as `key:`. The fingerprint covers
 search, filters, column filters, sort, per-page and the page number, and is
 appended to *every* namespace — a custom `key:` scopes entries, it does not
-replace their identity.
+replace their identity. Under `cursorPagination()` the page number is the cursor
+the table holds in its state; it used to be read from a request parameter nobody
+sets, so every cursor page of a cached table was served page one.
 
 That matters because a cached table serves a paginated *slice*, not a query:
 `perPage` and the page are applied inside the cached callback, so they never
@@ -970,6 +972,49 @@ the feature that **reorders**, and it needs a real column to order by.
 Selection is the one worth thinking about rather than copying: what it buys is
 acting on the rows ticked *on this page*, and a header action over the whole
 filtered set is usually both stronger and quieter.
+
+A users table drawn as a list — no header row, and sorting moves into the toolbar as its own control:
+
+```php
+$table
+    ->model(User::class)
+    ->layout('list')                                    // [tl! focus:start]
+    ->selectable(false)
+    ->bulkActions([])
+    ->collapseActionsOnMobile(threshold: 1)             // [tl! focus:end]
+    ->columns([
+        TextColumn::make('name')->label('Name')->searchable()->sortable(),
+        TextColumn::make('email')->label('Email')->searchable()->sortable(),
+        BadgeColumn::make('role')->label('Role')->colors([
+            'admin' => 'primary',
+            'manager' => 'info',
+            'editor' => 'warning',
+            'viewer' => 'gray',
+        ]),
+        BooleanColumn::make('is_active')->label('Active')->sortable(),
+        TextColumn::make('created_at')->label('Created')->date('M j')->sortable(),
+    ])
+    ->filters([
+        SelectFilter::make('role')->label('Role')->options([
+            'admin' => 'Administrator',
+            'manager' => 'Manager',
+            'editor' => 'Editor',
+            'viewer' => 'Viewer',
+        ]),
+    ])
+    ->actions([
+        Action::make('edit')->label(fn (User $record) => "Edit {$record->name}")->icon('pencil')->color('primary'),
+        DeleteAction::make(),
+    ])
+    ->headerActions([
+        HeaderAction::make('invite')->label('Invite user')->icon('plus')->color('primary'),
+    ])
+    ->defaultSort('created_at', 'desc')
+    ->searchable()
+    ->paginated(false);
+```
+
+<!-- preview: table-list -->
 
 ### Stacked on Mobile
 
@@ -1244,13 +1289,16 @@ Users can show/hide toggleable columns via a column picker dropdown:
 ```php
 // Mark specific columns as toggleable
 TextColumn::make('phone')
-    ->toggleable()                  // user can hide/show
-    ->hidden()                      // start hidden (user can enable)
+    ->toggleable(isToggledHiddenByDefault: true) // user can show it; starts hidden
 
 TextColumn::make('notes')
     ->toggleable()
     ->visibleFrom('lg')             // default visible from lg, but user can override
 ```
+
+`toggleable()->hidden()` still means the same and raises a deprecation notice; it is removed in 3.0. A bare
+`hidden()` without `toggleable()` takes the column out of the table altogether — see
+[visibility](columns/index.md#visibility-toggleability).
 
 By default the shown/hidden set lives only for the component's lifetime (it
 resets on a full page reload).
@@ -1267,7 +1315,7 @@ $table
     ->columns([
         TextColumn::make('name'),
         TextColumn::make('email')->toggleable(),
-        TextColumn::make('phone')->toggleable()->hidden(),
+        TextColumn::make('phone')->toggleable(isToggledHiddenByDefault: true),
     ])
     ->rememberColumns('users-index'); // stable, unique per table
 ```
@@ -1740,7 +1788,8 @@ class OrderTable extends Component
                     ->searchable()
                     ->searchColumns(['customer.name', 'customer.email']),
 
-                TextColumn::make('items.count')
+                TextColumn::make('items_count')
+                    ->counts('items') // [tl! focus]
                     ->label('Items')
                     ->alignCenter()
                     ->sortable(),

@@ -15,23 +15,24 @@ use NyonCode\WireTable\Columns\IconColumn;
 
 ```php
 IconColumn::make('status')
-    ->icons([
-        'active' => 'check-circle',
+    ->label('Paid')
+    ->icons([                       // [tl! focus:start]
+        'paid' => 'check-circle',
         'pending' => 'clock',
-        'inactive' => 'x-circle',
-        'error' => 'exclamation',
-    ])
+        'overdue' => 'exclamation-triangle',
+    ])                              // [tl! focus:end]
     ->colors([
-        'active' => 'success',
+        'paid' => 'success',
         'pending' => 'warning',
-        'inactive' => 'danger',     // one entry per state
-        'error' => 'danger',
+        'overdue' => 'danger',      // one entry per state
     ])
 ```
 
 Both maps are keyed by the **state**. A state the map does not mention falls back
 to the column's own `->icon()` / `->color()` — to `gray` when no colour is set,
 and to no icon when no icon is set.
+
+<!-- preview: table-display-columns -->
 
 ## Dynamic Resolution
 
@@ -77,8 +78,8 @@ IconColumn::make('rating')
 ->iconSize(string $size)             // 'xs', 'sm', 'md', 'lg', 'xl'
 ->boolean(string|Icon $trueIcon = 'check-circle', string|Icon $falseIcon = 'x-circle')  // enable boolean mode
 ->trueIcon(string|Icon|null $icon)
-->falseIcon(string|Icon $icon)
-->trueColor(string|Color $color)
-->falseColor(string|Color $color)
+->falseIcon(string|Icon|null $icon)
+->trueColor(string|Color|null $color)
+->falseColor(string|Color|null $color)
 ->booleanColors(string|Color $true = 'success', string|Color $false = 'danger')
 ```

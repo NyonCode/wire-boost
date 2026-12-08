@@ -86,7 +86,8 @@ honest answer, and `TeamSwitcher` issues one.
 **Membership is checked on the switch, not only in the list.** The switcher lists
 the teams you belong to, and `Teams::switchTo()` re-checks membership before
 storing anything. A `<select>` is markup, and markup is whatever reached the
-browser.
+browser. The switcher's own `$current` is `#[Locked]` for the same reason: only
+`switchTo()`, which asks about membership, moves it.
 
 **The screens follow the team, not only the authorization.** Spatie scopes what
 a person *may* do to the current team; the user and role screens scope what they
@@ -146,6 +147,8 @@ the mechanism under both is the same Fortify. That split is deliberate rather
 than accidental: this module *detects* Fortify and works fine without it, and a
 package whose only job is Fortify's screens *requires* it. See
 [the auth module](auth.md).
+
+<!-- preview: auth-two-factor -->
 
 ### Answering for yourself
 
@@ -438,6 +441,8 @@ platform's dialog, and removes one through the package's own action — so
 same reason the two-factor challenge does. See [the auth
 module](auth.md#passkeys) — including the local-development trap: browse
 `localhost`, never `127.0.0.1`.
+
+<!-- preview: auth-passkeys -->
 
 ## Extended Example
 

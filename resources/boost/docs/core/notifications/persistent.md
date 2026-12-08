@@ -223,6 +223,10 @@ broadcast event with string channel names, and the client half calls nothing but
 @livewire('wire-notification-bell', ['limit' => 5])
 ```
 
+`limit` — from the mount, or `wire-core.notifications.bell.limit` (default 10) —
+is how many the panel loads, clamped to 1–100 and locked: it sizes the query on
+every render, so the browser cannot raise it.
+
 An unread count, and a **slide-over panel** behind it: the newest few with two
 tabs (*All* and *Unread*), mark-one and mark-all, and a link to the full list
 where one is routed. A panel rather than a 320px dropdown because an inbox is a
@@ -296,6 +300,31 @@ $center->markAllAsRead();        // returns how many were unread
 Every one is scoped to the resolved recipient, `markAsRead()` included — an id
 arriving from a Livewire action is user input, and an unscoped lookup would let
 one user mark another's notification read.
+
+The four notifications behind the inbox below — a link on two of them, an action button on the third:
+
+```php
+use NyonCode\WireCore\Notifications\Notification;
+use NyonCode\WireCore\Notifications\NotificationAction;
+use NyonCode\WireCore\Notifications\NotificationManager;
+
+NotificationManager::sendTo($user, Notification::success('Northwind Traders paid €4,180.00.')
+    ->title('Invoice INV-2026-003')
+    ->url(route('invoices.index')));
+
+NotificationManager::sendTo($user, Notification::warning('The task is two days overdue and still unassigned.')
+    ->title('Quarterly close'));
+
+NotificationManager::sendTo($user, Notification::info('Finished in 41s — 12,480 rows.')
+    ->title('Weekly export')
+    ->action(NotificationAction::link('Download', route('invoices.index')))); // [tl! focus]
+
+NotificationManager::sendTo($user, Notification::error('Globex Corporation — the card issuer refused the charge.')
+    ->title('Payment declined')
+    ->url(route('invoices.index'))); // the one the user has opened, so the only read row
+```
+
+<!-- preview: landing-notifications -->
 
 ### The table
 

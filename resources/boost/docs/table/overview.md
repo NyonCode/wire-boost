@@ -40,10 +40,14 @@ use NyonCode\WireTable\Concerns\WithTable;
 use NyonCode\WireTable\Table;
 use NyonCode\WireTable\Columns\TextColumn;
 use NyonCode\WireTable\Columns\BadgeColumn;
+use NyonCode\WireTable\Columns\BooleanColumn;
 use NyonCode\WireTable\Filters\SelectFilter;
 use NyonCode\WireCore\Actions\Action;
+use NyonCode\WireCore\Actions\BulkAction;
 use NyonCode\WireCore\Actions\DeleteAction;
 use NyonCode\WireCore\Actions\DeleteBulkAction;
+use NyonCode\WireCore\Actions\HeaderAction;
+use NyonCode\WireForms\Components\TextInput;
 
 class UserTable extends Component
 {
@@ -54,51 +58,56 @@ class UserTable extends Component
         return $table // [tl! focus:start]
             ->model(User::class)
             ->columns([
-                TextColumn::make('name')
-                    ->sortable()
-                    ->searchable()
-                    ->weight('bold'),
-
-                TextColumn::make('email')
-                    ->searchable()
-                    ->copyable()
-                    ->copyMessage('Email copied!'),
-
+                TextColumn::make('name')->label('Name')->searchable()->sortable(),
+                TextColumn::make('email')->label('Email')->searchable()->sortable(),
                 BadgeColumn::make('role')
+                    ->label('Role')
                     ->colors([
                         'admin' => 'primary',
-                        'editor' => 'success',
+                        'manager' => 'info',
+                        'editor' => 'warning',
                         'viewer' => 'gray',
                     ]),
-
-                TextColumn::make('created_at')
-                    ->dateTime('d.m.Y')
-                    ->sortable()
-                    ->size('sm')
-                    ->textColor('gray'),
+                BooleanColumn::make('is_active')->label('Active')->sortable(),
+                TextColumn::make('created_at')->label('Created')->date('M j')->sortable(),
             ])
             ->filters([
                 SelectFilter::make('role')
+                    ->label('Role')
                     ->options([
-                        'admin' => 'Admin',
+                        'admin' => 'Administrator',
+                        'manager' => 'Manager',
                         'editor' => 'Editor',
                         'viewer' => 'Viewer',
                     ]),
             ])
             ->actions([
                 Action::make('edit')
+                    ->label(fn (User $record) => "Edit {$record->name}")
                     ->icon('pencil')
-                    ->url(fn (User $r) => route('users.edit', $r)),
+                    ->color('primary')
+                    ->url(fn (User $record) => route('users.edit', $record)),
                 DeleteAction::make(),
             ])
             ->bulkActions([
+                BulkAction::make('activate')->label('Activate')->icon('check')->color('success'),
+                BulkAction::make('export')->label('Export selected')->icon('outline:arrow-down-tray')->color('gray'),
                 DeleteBulkAction::make(),
             ])
-            ->defaultSort('name')
+            ->headerActions([
+                HeaderAction::make('invite')
+                    ->label('Invite user')
+                    ->icon('plus')
+                    ->color('primary')
+                    ->form([
+                        TextInput::make('name')->label('Name')->required(),
+                        TextInput::make('email')->label('Email')->required(),
+                    ]),
+            ])
+            ->defaultSort('created_at', 'desc')
             ->searchable()
-            ->paginated()
-            ->striped()
-            ->hoverable(); // [tl! focus:end]
+            ->selectable()
+            ->paginated(false); // [tl! focus:end]
     }
 
     public function render()
@@ -107,6 +116,8 @@ class UserTable extends Component
     }
 }
 ```
+
+<!-- preview: table-overview -->
 
 ```blade
 {{-- resources/views/livewire/user-table.blade.php --}}
@@ -174,6 +185,11 @@ These are called from Alpine.js or Livewire directives in the Blade views:
 | `confirmActionExecution()` | Modal "confirm" clicked |
 | `cancelAction()` | Modal "cancel" clicked |
 | `submitActionForm()` | Action form submitted |
+
+The rest of the trait's public methods are public for PHP — test macros, jobs,
+the `*WithData()` entry points, the data getters, the debugging helpers — and are
+marked `#[ServerOnly]`: a wire call to one fails exactly as an unknown method
+does. See [What the browser can call](../start/authorization.md#what-the-browser-can-call).
 
 ---
 
@@ -317,6 +333,23 @@ sides itself and matches the same way. The palette (⌘K), a relationship select
 and every list filtered in the browser — select options, a checkbox list, the
 admin menu — read a term by the same rule.
 
+**Only the first 16 words are searched.** Every word is a clause per searchable
+column, each with its own binding, so a pasted page of text would build a
+statement past what a database accepts. The words past the cap are ignored. The
+cap is `wire-core.search.max_terms`
+([Configuration](../start/configuration.md#search)); one table sets its own with
+`SearchConfig::maxTerms()`:
+
+```php
+$table->search(fn (SearchConfig $s) => $s->maxTerms(8));
+```
+
+**A column the user may not view answers no search term.** The term, the sort and
+the column filters are posted state, and a column the user is not authorized
+to see (`authorize()`, `permission()`, `authorizeUsing()`) would otherwise tell them what it
+holds one guess at a time. Such a column keeps its place in the query (its
+select, its joins) but is not searched, sorted or filtered by.
+
 ### Search syntax
 
 Splitting on spaces is on unless a table says otherwise; ranges and wildcards
@@ -431,6 +464,12 @@ heap — editing a row on page one pushes an unseen record past the start of pag
 two. The tiebreaker is skipped where a key is not a legal ordering term:
 `GROUP BY`, `DISTINCT` and unions.
 
+The sort the browser asks for is honoured only when the header offers it: a
+column the user is authorized to view and that is `sortable()`. Anything
+else — a column they may not see, one with no sort control, a name that is no column — gives way to the
+table's `defaultSort()`. The direction is normalised before the planner or a
+`sortUsing()` callback sees it: anything but `desc` is `asc`.
+
 ### Pagination
 
 ```php
@@ -474,6 +513,16 @@ somebody else — so a page that no longer exists never renders as an empty
 table. Simple and cursor pagination have no total to clamp against and are left
 as-is.
 
+The [Quick Start](#quick-start) table, three records a page:
+
+```php
+// The Quick Start table, its last line swapped for three records a page
+->paginated()
+->perPage(3)
+```
+
+<!-- preview: table-paginated -->
+
 ### Selection (Bulk Actions)
 
 ```php
@@ -488,6 +537,20 @@ selection bar react instantly without a server roundtrip. The state syncs with
 the next request, so bulk actions always see the current selection; tables with
 a summary footer commit selection changes automatically (debounced) so
 selection-scope totals stay live.
+
+The [Quick Start](#quick-start) table with three records ticked — the bulk actions take over the bar above the rows:
+
+```php
+// The Quick Start table: the checkbox column and its three bulk actions
+->selectable()
+->bulkActions([
+    BulkAction::make('activate')->label('Activate')->icon('check')->color('success'),
+    BulkAction::make('export')->label('Export selected')->icon('outline:arrow-down-tray')->color('gray'),
+    DeleteBulkAction::make(),
+])
+```
+
+<!-- preview: table-selection -->
 
 ### Appearance
 
@@ -599,9 +662,31 @@ utilities (font weight, ring, opacity) rather than a background tint; both can
 be combined on the same table:
 
 ```php
-->rowColor(fn (Invoice $r) => $r->isOverdue() ? 'danger' : null)
-->rowClass(fn (Invoice $r) => $r->isOverdue() ? 'font-semibold' : null)
+return $table
+    ->model(Invoice::class)
+    ->columns([
+        TextColumn::make('number')->label('Invoice')->sortable(),
+        TextColumn::make('customer')->label('Customer'),
+        BadgeColumn::make('status')->label('Status')->colors([
+            'paid' => 'success',
+            'pending' => 'warning',
+            'overdue' => 'danger',
+        ]),
+        TextColumn::make('items_total')->label('Total')
+            ->sums('items', 'line_total')->numeric(0)->suffix(' Kč')->alignment('right'),
+    ])
+    ->rowColor(fn (Invoice $record) => match ($record->status) {                    // [tl! focus:start]
+        'overdue' => 'danger',
+        'pending' => 'warning',
+        'paid' => 'success',
+        default => null,
+    })
+    ->rowClass(fn (Invoice $record) => $record->status === 'overdue' ? 'font-semibold' : null) // [tl! focus:end]
+    ->defaultSort('number', 'asc')
+    ->striped();
 ```
+
+<!-- preview: table-row-color -->
 
 **Inactive records.** A cancelled, voided or archived record stays in the list
 and stops being writable: `rowInactive()` dims the row, locks every inline
@@ -659,7 +744,11 @@ when `wire-core.navigate` is on; `navigate` is the links' own say — see
 ### Empty State
 
 ```php
-->emptyState(?string $heading = null, ?string $description = null, ?string $icon = null)
+->emptyState(string|Closure|null $heading = null, string|Closure|null $description = null, string|Icon|Closure|null $icon = null)
+// or one part at a time:
+->emptyStateHeading(string|Closure|null $heading)
+->emptyStateDescription(string|Closure|null $description)
+->emptyStateIcon(string|Icon|Closure|null $icon)
 ```
 
 ```php
@@ -680,17 +769,36 @@ Offer a way out of the empty state — usually "create the first record":
 
 ```php
 $table
+    ->model(User::class)
+    ->columns([
+        TextColumn::make('name')->label('Name'),
+        TextColumn::make('email')->label('Email'),
+    ])
+    ->searchable(false)
     ->emptyState(
-        heading: 'No posts yet',
-        description: 'Write the first one.',
-        icon: 'document-text',
+        heading: 'No users yet',
+        description: 'Invite the first one to get started.',
+        icon: 'outline:users',
     )
-    ->emptyStateActions([
-        Action::make('create')
-            ->label('Create post')
-            ->url(route('posts.create')),
-    ]);
+    ->emptyStateActions([                                  // [tl! focus:start]
+        Action::make('docs')
+            ->label('Read the guide')
+            ->icon('outline:book-open')
+            ->outlined()
+            ->url('/docs'),
+        Action::make('inviteFirst')
+            ->label('Invite a user')
+            ->icon('outline:plus')
+            ->form(fn () => [
+                TextInput::make('name')->label('Name')->required(),
+                TextInput::make('email')->label('Email')->email()->required(),
+            ])
+            ->modalHeading('Invite a user')
+            ->action(fn (array $data) => User::create($data)),
+    ]);                                                    // [tl! focus:end]
 ```
+
+<!-- preview: table-empty-state -->
 
 Both `Action` and `HeaderAction` are accepted. The empty state has no rows, so
 its actions run record-less — the same way header actions do, modal, form and
@@ -908,10 +1016,12 @@ $table->model(Invoice::class)
           TextColumn::make('client.company.name')  // nested relation
               ->label('Company')
               ->searchable(),
-          TextColumn::make('items.sum.amount')      // aggregate
+          TextColumn::make('items_sum_amount')      // aggregate
+              ->sums('items', 'amount') // [tl! focus]
               ->label('Total')
               ->money('CZK'),
-          TextColumn::make('payments.count')        // count aggregate
+          TextColumn::make('payments_count')        // count aggregate
+              ->counts('payments') // [tl! focus]
               ->label('Payments'),
           BadgeColumn::make('status')
               ->colors([...]),

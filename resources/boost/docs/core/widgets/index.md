@@ -27,6 +27,76 @@ Every widget shares the same fluent builder, so heading, visibility, authorizati
 
 > Mix widget types freely inside a single `WithWidgets` dashboard — each widget controls its own column span, visibility, and refresh interval. See [Dashboard Layout](dashboards.md#dashboard-layout-withwidgets).
 
+A stats overview above a line chart — each widget is `Htmlable`, so a view can echo it straight:
+
+```php
+use NyonCode\WireCore\Widgets\ChartWidget;
+use NyonCode\WireCore\Widgets\Stat;
+use NyonCode\WireCore\Widgets\StatsOverviewWidget;
+
+$stats = StatsOverviewWidget::make() // [tl! focus]
+    ->columns(4)
+    ->stats([
+        Stat::make('Monthly revenue', '$48,320')
+            ->description('12.4% vs last month')
+            ->color('success')
+            ->icon('banknotes')
+            ->chart([18, 22, 19, 27, 24, 31, 29, 38]),
+        Stat::make('Active users', '8,294')
+            ->description('6.1% growth')
+            ->color('primary')
+            ->icon('users')
+            ->chart([30, 34, 33, 40, 44, 42, 49, 55]),
+        Stat::make('Open tickets', '47')
+            ->description('9 awaiting reply')
+            ->descriptionIcon('clock')
+            ->color('warning')
+            ->icon('inbox-arrow-down')
+            ->chart([12, 9, 14, 11, 16, 13, 10, 8]),
+        Stat::make('Churn rate', '1.8%')
+            ->description('0.3% lower than last month')
+            ->color('danger')
+            ->icon('heart')
+            ->chart([5, 4, 6, 5, 4, 3, 4, 3]),
+    ]);
+
+$revenue = ChartWidget::make() // [tl! focus]
+    ->heading('Revenue over time')
+    ->description('Booked vs. target, last six months')
+    ->type('line')
+    ->labels(['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'])
+    ->datasets([
+        [
+            'label' => 'Revenue',
+            'data' => [21000, 28500, 26200, 35400, 41800, 48320],
+            'borderColor' => '#3b82f6',
+            'backgroundColor' => 'rgba(59, 130, 246, 0.12)',
+            'fill' => true,
+            'tension' => 0.4,
+            'borderWidth' => 3,
+            'pointRadius' => 4,
+            'pointBackgroundColor' => '#3b82f6',
+        ],
+        [
+            'label' => 'Target',
+            'data' => [25000, 27000, 29000, 33000, 38000, 44000],
+            'borderColor' => '#cbd5e1',
+            'borderDash' => [6, 6],
+            'borderWidth' => 2,
+            'pointRadius' => 0,
+            'tension' => 0.4,
+            'fill' => false,
+        ],
+    ]);
+```
+
+```blade
+{{ $stats }}
+{{ $revenue }}
+```
+
+<!-- preview: widgets-overview -->
+
 ## Widget Base
 
 All widgets extend `NyonCode\WireCore\Widgets\Widget` — an abstract class implementing `Htmlable`.
@@ -38,8 +108,8 @@ use NyonCode\WireCore\Widgets\Widget;
 Every widget supports:
 
 ```php
-->heading(?string $heading)          // widget title
-->description(?string $description)  // subtitle text
+->heading(string|Closure|null $heading)          // widget title
+->description(string|Closure|null $description)  // subtitle text
 ->columnSpan(int|string $span)       // grid column span (1-12, 'full')
 ->extraAttributes(array $attrs)      // custom HTML attributes
 ->hidden(bool|Closure $hidden)       // visibility control
@@ -68,26 +138,29 @@ use NyonCode\WireCore\Widgets\Concerns\HasPolling;
 
 ```php
 StatsOverviewWidget::make()
-    ->pollingInterval('30s')
+    ->poll('30s')
     ->stats([...])
 
 ChartWidget::make()
-    ->pollingInterval('60s')
-    ->pollingOnlyVisible()            // pause polling when widget is off-screen
+    ->poll('60s')
+    ->pollOnlyVisible()            // pause polling when widget is off-screen
 ```
 
 ### Polling API
 
 ```php
-->pollingInterval(?string $interval)       // '5s', '10s', '30s', '60s', etc.
+->poll(?string $interval = '5s')           // '5s', '10s', '30s', '60s', etc.
 ->getPollingInterval(): ?string
 ->isPolling(): bool
-->pollingOnlyVisible(bool $only = true)    // only poll when visible in viewport
+->pollOnlyVisible(bool $only = true)       // only poll when visible in viewport
 ->isPollingOnlyVisible(): bool
 ->getPollingDirective(): ?string           // returns wire:poll directive string
 ```
 
-> **Polling is visibility-aware by default.** `pollingOnlyVisible` defaults to `true`, so widgets use `wire:poll.visible` and pause requests while scrolled out of view. Call `->pollingOnlyVisible(false)` to keep refreshing off-screen.
+`poll()` and `pollOnlyVisible()` are the names a table uses too. The older `pollingInterval()` and
+`pollingOnlyVisible()` still work, raise a deprecation notice and are removed in 3.0.
+
+> **Polling is visibility-aware by default.** `pollOnlyVisible` defaults to `true`, so widgets use `wire:poll.visible` and pause requests while scrolled out of view. Call `->pollOnlyVisible(false)` to keep refreshing off-screen.
 
 ### A tick refreshes the widget, not the dashboard
 
@@ -115,7 +188,7 @@ name the key yourself:
 ```php
 StatsOverviewWidget::make()
     ->key('revenue')               // [tl! focus]
-    ->pollingInterval('30s')
+    ->poll('30s')
     ->stats([...])
 ```
 
@@ -799,9 +872,9 @@ Unauthorized widgets are automatically excluded from `getVisibleWidgets()`.
 
 ```php
 Widget::make(): static                              // static factory
-->heading(?string $heading): static
+->heading(string|Closure|null $heading): static
 ->getHeading(): ?string
-->description(?string $description): static
+->description(string|Closure|null $description): static
 ->getDescription(): ?string
 ->key(string $key): static
 ->getKey(): ?string
@@ -834,8 +907,8 @@ Inherited from traits:
 ->extraAttributes(array $attrs): static      // HasExtraAttributes
 ->getExtraAttributes(): array
 
-->pollingInterval(?string $interval): static // HasPolling
-->pollingOnlyVisible(bool $only = true): static
+->poll(?string $interval = '5s'): static // HasPolling
+->pollOnlyVisible(bool $only = true): static
 
 ->lazy(bool $condition = true): static       // CanBeLazy
 ->isLazy(): bool

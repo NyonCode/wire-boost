@@ -16,8 +16,10 @@ use NyonCode\WireTable\Columns\CheckboxColumn;
 ## Basic Usage
 
 ```php
-CheckboxColumn::make('is_active')
+CheckboxColumn::make('is_published')->label('Published')
 ```
+
+<!-- preview: table-column-surfaces -->
 
 Clicking commits immediately and rolls back with an inline error if the write is
 rejected (including an optimistic-lock conflict — see
@@ -38,7 +40,8 @@ CheckboxColumn::make('is_active')
 ```
 
 The disabled state is enforced on the server as well, not only in the browser: a
-forged request to `updateTableCell()` for a disabled row is refused.
+forged request to `updateTableCell()` for a disabled row is refused. So is a value
+that is not a boolean: the column stores `true` or `false` and nothing else.
 
 ## CheckboxColumn API
 

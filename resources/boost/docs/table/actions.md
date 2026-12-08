@@ -70,15 +70,25 @@ Bulk actions appear when the table has selectable rows.
 use NyonCode\WireCore\Actions\BulkAction;
 use NyonCode\WireCore\Actions\DeleteBulkAction;
 
+->selectable()
 ->bulkActions([
+    BulkAction::make('activate')
+        ->label('Activate')
+        ->icon('check')
+        ->color('success')
+        ->action(fn ($records) => $records->each->update(['is_active' => true])),
+
     BulkAction::make('export')
         ->label('Export selected')
-        ->icon('download')
-        ->action(fn (array $records) => $this->exportUsers($records)),
+        ->icon('outline:arrow-down-tray')
+        ->color('gray')
+        ->action(fn ($records) => $this->exportUsers($records)),
 
-    DeleteBulkAction::make(),
+    DeleteBulkAction::make(), // [tl! focus]
 ])
 ```
+
+<!-- preview: table-selection -->
 
 Use bulk actions for destructive or repetitive operations that should not be repeated row by row.
 
@@ -152,12 +162,18 @@ record — asking the policy's `restore` where the model has one — and refresh
 the table. A token is good for one use.
 
 ```php
+->columns([
+    TextColumn::make('title')->label('Document'),
+    TagsColumn::make('tags')->label('Tags'),
+])
 ->bulkActions([
     DeleteBulkAction::make()
         ->undoable() // [tl! focus]
         ->action(fn ($records) => $records->each->delete()),
 ])
 ```
+
+<!-- preview: table-undoable-delete -->
 
 ### Editing Many Records At Once — `BulkEditAction`
 
@@ -249,17 +265,33 @@ Header actions live above the table and are not tied to a specific record.
 use NyonCode\WireCore\Actions\HeaderAction;
 
 ->headerActions([
-    HeaderAction::make('create')
-        ->label('New user')
+    HeaderAction::make('invite')
+        ->label('Invite user')
         ->icon('plus')
-        ->url(route('users.create')),
+        ->color('primary')
+        ->form([/* … see Form Actions below */]),
 
-    HeaderAction::make('export')
-        ->label('Export all')
-        ->icon('download')
-        ->action(fn () => $this->exportAll()),
+    HeaderAction::make('timeReport')->label('Time report')->icon('outline:clock')->color('primary')       // [tl! focus:start]
+        ->action(fn () => $this->timeReport()),
+    HeaderAction::make('pieceReport')->label('Piecework report')->icon('outline:wrench-screwdriver')->color('primary')
+        ->action(fn () => $this->pieceworkReport()),
+    HeaderAction::make('doctor')->label('Doctor')->icon('outline:heart')->color('danger')
+        ->action(fn () => $this->logAbsence('doctor')),
+    HeaderAction::make('vacation')->label('Vacation')->icon('outline:sun')->color('success')
+        ->action(fn () => $this->logAbsence('vacation')),
+    HeaderAction::make('sick')->label('Sick leave')->icon('outline:face-frown')->color('purple')
+        ->action(fn () => $this->logAbsence('sick')),                                                    // [tl! focus:end]
 ])
+->collapseHeaderActionsOnMobile()
 ```
+
+<!-- preview: table-header-actions-many -->
+
+Header and bulk buttons take their base, size and colour from the action itself
+(`->size()`), on the same scale as every other button, so a `size('sm')` toolbar
+button matches a `size('sm')` button anywhere else. They used to carry a scale of
+their own, so an unsized header or bulk button may render slightly larger or
+smaller than it did.
 
 ## Confirmation Modals
 
@@ -304,6 +336,40 @@ Action::make('edit')
 
 For the full form API, see [Forms Overview](../forms/overview.md) and [Form Fields](../forms/fields/index.md).
 
+A header action takes a form the same way — here the toolbar's *Invite user*, opened:
+
+```php
+use NyonCode\WireCore\Actions\HeaderAction;
+use NyonCode\WireForms\Components\Select;
+use NyonCode\WireForms\Components\Textarea;
+use NyonCode\WireForms\Components\TextInput;
+use NyonCode\WireForms\Components\Toggle;
+
+->headerActions([
+    HeaderAction::make('invite')
+        ->label('Invite user')
+        ->icon('plus')
+        ->color('primary')
+        ->modalHeading('Invite user')
+        ->modalDescription('Send an invitation with a role and a personal note.')
+        ->form([                                                     // [tl! focus:start]
+            TextInput::make('name')->label('Name')->required(),
+            TextInput::make('email')->label('Email')->required(),
+            Select::make('role')->label('Role')->options([
+                'admin' => 'Administrator',
+                'manager' => 'Manager',
+                'editor' => 'Editor',
+                'viewer' => 'Viewer',
+            ]),
+            Textarea::make('note')->label('Personal note')->rows(4),
+            Toggle::make('send_copy')->label('Send me a copy'),
+        ])                                                           // [tl! focus:end]
+        ->action(fn (array $data) => $this->invite($data)),
+])
+```
+
+<!-- preview: table-modal-form -->
+
 ### Refusing a stale record — `optimisticLock()`
 
 A modal's window is a long one: it opens, the user reads the record, types, maybe
@@ -342,6 +408,28 @@ Action::make('approve')
 
 Keep the UI honest: hide actions users should not see, disable actions they can see but cannot use yet.
 
+The server keeps the same promise. A call naming a hidden, unauthorized or
+disabled action runs nothing, whichever button sent it. A few more things hold
+whatever the browser sends:
+
+- **`$confirmed` is ignored.** `executeTableAction()`, `executeBulkAction()` and
+  `executeHeaderAction()` still accept a `$confirmed` argument, but a click
+  cannot use it to skip the action's `before()` hooks — where a halt, and often
+  a guard, lives. Only submitting a halt's own modal starts the confirmed pass.
+  PHP that must run it directly calls the `*WithData()` method with
+  `confirmed: true`.
+- **The modal's decisions are sealed.** Which action a modal frame runs, on which
+  record, with which halt rules and optimistic-lock baseline is server state the
+  browser cannot rewrite; it may write only the form fields and the visibility
+  flags the modal binds.
+- **PHP-only methods are not wire calls.** `executeTableActionWithData()` and the
+  other `*WithData()` entry points, `queueTableExport()`, `queueTableImport()`,
+  `importTable()`, the debugging helpers and the data getters (records by key,
+  the selection, the page, sub-rows, summaries) are marked `#[ServerOnly]`: your
+  PHP calls them, the browser gets an unknown method. Wire them to a method of
+  your own instead of `wire:click`. See
+  [What the browser can call](../start/authorization.md#what-the-browser-can-call).
+
 ## Action Groups
 
 Use action groups when you have too many row actions for a single row.
@@ -350,14 +438,19 @@ Use action groups when you have too many row actions for a single row.
 use NyonCode\WireCore\Actions\ActionGroup;
 
 ->actions([
-    ActionGroup::make([
-        Action::make('view')->icon('eye')->url(fn (User $record) => route('users.show', $record)),
-        Action::make('edit')->icon('pencil')->url(fn (User $record) => route('users.edit', $record)),
-        Action::divider(),
+    ActionGroup::make([                                               // [tl! focus]
+        Action::make('view')->label('View')->icon('outline:eye')
+            ->url(fn (User $record) => route('users.show', $record)),
+        Action::make('edit')->label('Edit')->icon('pencil')->color('primary')
+            ->url(fn (User $record) => route('users.edit', $record)),
+        Action::make('duplicate')->label('Duplicate')->icon('outline:document-duplicate')
+            ->action(fn (User $record) => $record->replicate()->save()),
         DeleteAction::make(),
-    ])->tooltip('More actions'),
+    ]),
 ])
 ```
+
+<!-- preview: table-actions-group -->
 
 ## Keeping the Column in View
 

@@ -68,7 +68,7 @@ use NyonCode\WireCore\Actions\Action;
 
 TextInput::make('title')->suffixAction(
     Action::make('to_upper')
-        ->icon('heroicon-o-arrow-up')
+        ->icon('outline:arrow-up')
         ->action(fn ($get, $set) => $set('title', strtoupper((string) $get('title')))),
 );
 ```
@@ -82,12 +82,23 @@ use NyonCode\WireForms\Components\Button;
 
 Button::make('generate_slug')
     ->label('Generate slug')
-    ->icon('heroicon-o-sparkles')
+    ->icon('outline:sparkles')
     ->action(fn ($get, $set) => $set('slug', Str::slug((string) $get('title')))),
 ```
 
 Both work in a standalone `WithForms` form and inside a table action modal — the host's
 `callFieldAction()` endpoint re-resolves the field from the live schema and runs the closure.
+
+The browser names the field and the action in that call, so the endpoint runs only what the
+user could have clicked. The field must be shown — not hidden, not inside a hidden section or
+repeater — and the action must be runnable on the form's record: not hidden, not refused by
+`authorize()` / `permission()` / `authorizeUsing()`, and not `disabled()`. A disabled `Button`
+runs nothing. An affix action on a disabled field still runs, because it renders enabled there;
+give the action its own `disabled()` if it should not. Anything else is refused without a word.
+
+A value an action writes with `$set` into a disabled or read-only field is dropped on save unless
+that field says `->dehydrated()` — see
+[Fields The User Could Not Edit](save-lifecycle.md#fields-the-user-could-not-edit).
 
 ## `afterStateUpdated()`
 

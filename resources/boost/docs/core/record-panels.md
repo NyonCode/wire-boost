@@ -56,37 +56,52 @@ Editable entries commit through the shared `wireEditableCell` Alpine engine, whi
 A panel needs a Livewire host so its edits have somewhere to commit. The quickest path is to extend `PanelComponent`: hold your record, return the schema from `panel()`, and you're done — the base component renders it and provides the write endpoint.
 
 ```php
+use NyonCode\WireCore\Foundation\Schema\Section;
+use NyonCode\WireCore\Infolists\Components\TextEntry;
 use NyonCode\WireCore\Panels\Panel;
 use NyonCode\WireCore\Panels\PanelComponent;
 use NyonCode\WireCore\Panels\Components\ToggleEntry;
 use NyonCode\WireCore\Panels\Components\SelectEntry;
 use NyonCode\WireCore\Panels\Components\TextInputEntry;
 
-class EditOrderPanel extends PanelComponent // [tl! focus:start]
+class EditUserPanel extends PanelComponent
 {
-    public Order $order;                    // Livewire re-hydrates this from the DB each request
+    public User $user;                      // Livewire re-hydrates this from the DB each request
 
     public function panel(): Panel
     {
         return Panel::make()
-            ->record($this->order)          // 1. the record every entry reads & writes
-            ->columns(2)
+            ->record($this->user)           // 1. the record every entry reads & writes
             ->schema([                       // 2. what to show / edit
-                TextInputEntry::make('reference')->rules(['required']),
-                SelectEntry::make('status')->options(OrderStatus::class),
-                ToggleEntry::make('is_paid')->label('Paid'),
+                Section::make('Account') // [tl! focus:start]
+                    ->icon('user')
+                    ->description('Edits below write straight to the record — no Save button.')
+                    ->columns(2)
+                    ->schema([
+                        TextInputEntry::make('name')->label('Name')->rules(['required', 'min:2']),
+                        SelectEntry::make('role')->label('Role')->options([
+                            'viewer' => 'Viewer',
+                            'editor' => 'Editor',
+                            'manager' => 'Manager',
+                            'admin' => 'Admin',
+                        ]),
+                        ToggleEntry::make('is_active')->label('Active')->onColor('success'),
+                        TextEntry::make('email')->label('Email')->icon('envelope'), // read-only, mixed in with the editable ones
+                    ]), // [tl! focus:end]
             ]);
     }
-} // [tl! focus:end]
+}
 ```
 
 Drop it on a page like any Livewire component:
 
 ```blade
-<livewire:edit-order-panel :order="$order" />
+<livewire:edit-user-panel :user="$user" />
 ```
 
-That's the whole thing. Flip the `is_paid` switch and the `orders.is_paid` column updates immediately; no form, no submit.
+<!-- preview: panels-editable -->
+
+That's the whole thing. Flip the **Active** switch and the `users.is_active` column updates immediately; no form, no submit. The email is a plain `TextEntry` — read-only entries mix into the same schema.
 
 > **Why a component, not just `{{ $panel }}`?** Read-only infolists are stateless, so you can echo them anywhere. A panel writes, so it needs a Livewire host to receive the commit. `PanelComponent` is that host; if you already have a component, use the [`WithEditablePanel`](#using-the-trait-directly) trait instead of extending.
 
@@ -150,12 +165,18 @@ rollback and the sync node — and leaves the subclass its control's markup and 
 value it reads back. That split is the reason a custom entry gets optimistic
 locking for free rather than a second implementation of it.
 
+The value a request sends is shaped by `dehydrateState(mixed $state, ?Model $record = null)` — the
+same seam a table column uses. Override `castStateForSave()` for the control's own cast; the older
+`formatForSave()` still works when a subclass overrides it, raises a deprecation notice and is
+removed in 3.0.
+
 ## Validation
 
 Rules run on the server **before** the write; a failing value is rejected and the control shows the error inline without persisting.
 
 ```php
 TextInputEntry::make('email')->rules(['required', 'email']);
+TextInputEntry::make('code')->rules(fn () => ['required', 'size:'.config('app.code_length')]);
 ```
 
 ## Guarding edits
@@ -176,6 +197,14 @@ SelectEntry::make('role')
 ```
 
 Only entries you declare as editable in the schema can ever be written — a read-only `TextEntry` name, or any attribute not in the schema, is refused by the host. This is the write whitelist.
+
+**Visibility is part of it.** An entry the panel does not draw for the record —
+its own `visible()` / `hidden()`, or a layout around it that is hidden — refuses
+a write exactly as a disabled one does. And when a write fails for any other
+reason (a database error, an exception in `saveUsing()`), the control shows a
+generic "could not be saved" message; the exception itself is reported to your
+log, never echoed to the browser, because a database error names tables,
+columns and the statement that failed.
 
 ## Custom persistence & side effects
 

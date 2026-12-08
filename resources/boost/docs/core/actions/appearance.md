@@ -16,19 +16,32 @@ framework resolves through.
 ```php
 Action::make('edit')
     ->icon('pencil')
-    ->iconButton()          // renders as icon-only button
+    ->iconButton()          // the icon-button shape: no fill, the colour on the glyph
+    ->hideLabel()
     ->tooltip('Edit record');
 
 // Or hide just the label
 Action::make('edit')
     ->icon('pencil')
-    ->hideLabel();          // onlyIcon() is the same call under a name that reads better here
+    ->hiddenLabel();        // the label still names the button for assistive technology
 ```
 
-`iconButton()` and `hideLabel()` are not the same thing: the first also gives the
+<!-- preview: core-action-icon-button -->
+
+`iconButton()` and `hideLabel()` are not the same thing: the first gives the
+button the icon-button shape and its own colour resolver — no fill, the colour on
+the glyph — the second only takes the words away and keeps the solid button.
+`iconButton()` does **not** remove the label by itself; on its own it draws the
+glyph and the label in the action's colour, so pair it with `hideLabel()` for a
+bare icon. The tooltip is the button's `title`, shown on hover. `onlyIcon()` is
+an alias of `hideLabel(true)`, kept because that is what the call means at a
+row-action call site.
+
+`iconButton()` and `hiddenLabel()` are not the same thing: the first also gives the
 button the square icon-button shape and its own colour resolver, the second only
-takes the words away. `onlyIcon()` is an alias of `hideLabel(true)`, kept because
-that is what the call means at a row-action call site.
+takes the words away. `hiddenLabel()` is the name every labelled component uses;
+the older `hideLabel()` and `onlyIcon()` still work, raise a deprecation notice,
+and are removed in 3.0.
 
 ## URL Actions
 
@@ -63,7 +76,21 @@ Action::make('save')->keyboardShortcut('mod+s');
 Action::make('delete')->keyboardShortcut('Delete');
 ```
 
-Uses Alpine.js `@keydown` under the hood.
+Every button that carries a shortcut listens for it on the window, through an
+Alpine `@keydown` binding. What answers a key press:
+
+- **`mod` is Ctrl or Cmd.** `mod+s` runs on Ctrl+S on Windows and Linux and on
+  Cmd+S on a Mac; whichever the user holds is enough. An explicit `ctrl` still
+  means Ctrl only.
+- **One key press runs one action.** When the same shortcut is on several
+  buttons (a header action and a page action, or a row action drawn once per
+  row), the first button to answer claims the key press and the rest stand
+  down. A disabled button never answers, and a key press nothing answered keeps
+  the browser's own behaviour.
+- **A row action answers only on its own row** — the row under the pointer or
+  the row holding focus — so `Delete` does not delete every record on the page.
+  It never fires from a key typed into an input, a textarea, a select or an
+  editable region: typing in a filter or an inline cell is not a shortcut.
 
 ## Outlined & Sizing
 
@@ -71,8 +98,18 @@ Uses Alpine.js `@keydown` under the hood.
 Action::make('cancel')
     ->outlined()                    // outline variant, instead of the default solid fill
     ->color('gray')
-    ->size('sm');                   // xs, sm, md, lg
+    ->size('sm');
+
+Action::make('save')->icon('check')->color('primary')->size('xs');
+Action::make('save')->icon('check')->color('primary')->size('sm');
+Action::make('save')->icon('check')->color('primary')->size('md');   // the default
+Action::make('save')->icon('check')->color('primary')->size('lg');
 ```
+
+<!-- preview: core-action-sizes -->
+
+The size is `xs`, `sm`, `md` (the default) or `lg` — the canonical `Size`
+vocabulary every button in the framework reads.
 
 ## Quiet Row Actions
 
@@ -104,6 +141,8 @@ $table
     ])
     ->actionsStyle('quiet');
 ```
+
+<!-- preview: table-actions-quiet -->
 
 The quiet style is opt-in; existing tables are unaffected. `->solid()` and
 `->outlined()` remain available as per-action overrides.

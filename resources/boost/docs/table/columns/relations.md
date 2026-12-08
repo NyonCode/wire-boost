@@ -23,16 +23,22 @@ TextColumn::make('order.customer.company.name') // 4 levels deep
 
 ## Aggregates
 
+A rollup over a relation is declared with one of the aggregate methods. It adds a
+`withCount` / `withSum` / … subquery to the table's query, and the column reads the
+attribute Eloquent writes — `{relation}_{function}[_{column}]`, so naming the
+column after it keeps sorting and exports on the same value. A dotted name such as
+`orders.count` is not an aggregate: it is read as an attribute of the relation.
+
 ```php
-TextColumn::make('orders.count')               // withCount
-TextColumn::make('items.sum.amount')           // withSum
-TextColumn::make('ratings.avg.score')          // withAvg
-TextColumn::make('bids.min.amount')            // withMin
-TextColumn::make('bids.max.amount')            // withMax
+TextColumn::make('orders_count')->counts('orders')                   // withCount
+TextColumn::make('items_sum_amount')->sums('items', 'amount')        // withSum
+TextColumn::make('ratings_avg_score')->averages('ratings', 'score')  // withAvg
+TextColumn::make('bids_min_amount')->mins('bids', 'amount')          // withMin
+TextColumn::make('bids_max_amount')->maxes('bids', 'amount')         // withMax
 ```
 
-Columns can also declare a relation rollup directly, including when the displayed
-column name is not the aggregate attribute:
+The column name may differ from the aggregate attribute; the rollup is still read
+from the attribute. The methods:
 
 ```php
 ->counts(string $relationship): static
@@ -53,6 +59,21 @@ The attribute convention is `{relationship}_{function}` for counts and
 per-record rollup values; footer aggregation is configured separately with
 `summarize()`. See [Summaries](../summaries.md).
 
+**An aggregate is over a relation of the model itself.** It is selected and
+sorted through `withCount()` / `withSum()`, which take one relation of the
+model, so an aggregate behind a nested path can be filtered on but not selected
+or sorted by. Such a column, or a sort by it, throws
+`InvalidRelationPathException` when the query is planned. It used to drop the
+prefix silently and aggregate a different relation under the same name.
+
+```php
+TextColumn::make('company.users->count()')     // throws: nested aggregate
+TextColumn::make('colleagues->count()')        // a hasManyThrough on the model
+```
+
+Filtering by the nested aggregate keeps its whole path:
+`company.users->count()` in a filter counts the company's users.
+
 ## Pivot Data
 
 ```php
@@ -65,6 +86,14 @@ TextColumn::make('roles.pivot.assigned_at')->dateTime()
 ```php
 TextColumn::make('commentable.title')          // polymorphic
 ```
+
+A filter through a `MorphTo` is applied, not skipped: the segment is constrained
+with `whereHasMorph()` across every type the table actually points at, so a
+filter on `commentable.title` keeps the rows whose commentable — a post, a
+video — has that title. A path segment that is not a relation the model can
+resolve (no such method, a method that is not a relation, one that throws)
+throws `InvalidRelationPathException` instead of being dropped: a dropped
+segment left the filter showing as active over every row.
 
 ## Eager Loading for Closure-backed Values
 
@@ -124,7 +153,8 @@ order by "users_company"."name" asc       -- sort
 Only singular relations (`belongsTo`, `hasOne`, `hasOneThrough`) are joined this
 way. To-many relations — `hasMany`, `belongsToMany`, `hasManyThrough`, `morphMany`
 — and morph targets are eager-loaded for display and are **not** sortable/filterable
-through the join (a join would multiply parent rows).
+through the join (a join would multiply parent rows). A filter on one of them is applied as an
+existence check (`whereHas()`, `whereHasMorph()` for a `MorphTo`) instead.
 
 ### Scopes & relation constraints (incl. soft deletes)
 

@@ -32,6 +32,53 @@ export default {
 
 Define a `Form` schema on your Livewire component, bind it to a state path, and render it with `{{ $this->form }}`.
 
+```php
+public function form(Form $form): Form
+{
+    return $form
+        ->statePath('data')                                              // [tl! focus]
+        ->schema([
+            Section::make('Workspace profile')                           // [tl! focus]
+                ->description('Standalone form rendering with layout components, validation-ready inputs, and repeaters.')
+                ->icon('user')
+                ->schema([
+                    Grid::make()->columns(2)->schema([
+                        TextInput::make('name')->label('Full name')->placeholder('John Doe')->required(),
+                        TextInput::make('email')->label('Email address')->email()->required(),
+                        Select::make('role')
+                            ->label('Role')
+                            ->options([
+                                'admin' => 'Administrator',
+                                'manager' => 'Manager',
+                                'editor' => 'Editor',
+                                'viewer' => 'Viewer',
+                            ])
+                            ->required(),
+                        Toggle::make('is_active')->label('Account active')->onLabel('Enabled')->offLabel('Paused'),
+                    ]),
+                    Textarea::make('bio')->label('Internal note')->rows(3),
+                ]),
+            Section::make('Contacts')                                    // [tl! focus]
+                ->description('Nested array state with add, remove, and reorder controls.')
+                ->compact()
+                ->schema([
+                    Repeater::make('contacts')
+                        ->schema([
+                            Grid::make()->columns(2)->schema([
+                                TextInput::make('label')->label('Label')->required(),
+                                TextInput::make('value')->label('Value')->required(),
+                            ]),
+                        ])
+                        ->reorderable()
+                        ->minItems(1)
+                        ->addButtonLabel('Add contact'),
+                ]),
+        ]);
+}
+```
+
+<!-- preview: forms-overview -->
+
 ---
 
 ## Single Form
@@ -260,7 +307,9 @@ When `->authorize()` is enabled the form becomes read-only (and hides the save b
 ->isEditing(): bool                  // model is instance
 ->getModel(): ?Model                 // current model instance
 ->getFlatComponents(): array         // all components (flat)
-->writableData(array $data): array   // $data limited to what the form writes (no undeclared keys, no dehydrated(false))
+->writableData(array $data, bool $creating = false): array // $data limited to what the form writes: no undeclared keys, no dehydrated(false), nothing hidden, disabled or read-only; $creating fills a locked field's default
+->findShownComponentByStatePath(string $absolutePath): ?Component // the component at a state path, only if the user can see it
+->findShownRepeaterByStatePath(string $repeaterStatePath): ?Repeater // the repeater or builder at a path, only if the user can see it
 ```
 
 ### Rendering

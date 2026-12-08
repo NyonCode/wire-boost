@@ -60,6 +60,11 @@ That has three consequences worth knowing:
 - **A forged request is refused.** The `disabled` attribute a browser sees is
   cosmetic; the refusal happens again when the cell edit commits, under the row
   lock, in `CellEditPipeline::commit()`.
+- **Every editable column answers, not only the dedicated editors.** A column
+  made writable with a bare `->editable()` has no editor to push the rule into,
+  so the write pipeline asks the table directly
+  (`Table::isRecordEditLocked()`), on the commit and on the live validation
+  before it.
 - **The fill handle is covered for free.** A drag that writes one value down a
   hundred rows runs the same per-record gate for each of them, so the cancelled
   rows in the middle of the sweep are skipped and reported, not written.
@@ -132,6 +137,42 @@ table tint by status *and* mark the cancelled rows:
 The row also carries `aria-disabled="true"` and `data-inactive="true"`, so
 assistive technology is told and an application can style by
 `[data-inactive]` without publishing a view.
+
+A deactivated user, struck through and tinted `danger`: its three editors refuse to open, its checkbox is withheld, and *Reactivate* still works:
+
+```php
+return $table
+    ->model(User::class)
+    ->columns([
+        TextColumn::make('name')->label('Name'),
+        TextInputColumn::make('email')->label('Email'),
+        SelectColumn::make('role')
+            ->label('Role')
+            ->options(['admin' => 'Administrator', 'editor' => 'Editor', 'viewer' => 'Viewer']),
+        ToggleColumn::make('is_active')->label('Active'),
+    ])
+    ->actions([
+        Action::make('reactivate')
+            ->label('Reactivate')
+            ->icon('check')
+            ->color('success')
+            ->visible(fn (User $record) => ! $record->is_active)
+            ->action(fn (User $record) => $record->update(['is_active' => true])),
+    ])
+    ->selectable()
+    ->rowInactive(                                                // [tl! focus:start]
+        fn (User $record) => ! $record->is_active,
+        fn (InactiveRow $row) => $row
+            ->strikethrough()
+            ->color('danger')
+            ->selectable(false),
+    )                                                             // [tl! focus:end]
+    ->searchable(false)
+    ->defaultSort('id', 'asc')
+    ->paginated(false);
+```
+
+<!-- preview: landing-inline-edit -->
 
 ## What stays live, and how to take it away
 

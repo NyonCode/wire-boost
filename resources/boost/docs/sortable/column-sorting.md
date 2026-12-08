@@ -13,6 +13,7 @@ Drag & drop column header reordering with per-user, per-table database persisten
 ```php
 use Livewire\Component;
 use NyonCode\WireTable\Table;
+use NyonCode\WireTable\Columns\BadgeColumn;
 use NyonCode\WireTable\Columns\TextColumn;
 use NyonCode\WireTable\Concerns\WithTable;
 use NyonCode\WireSortable\Concerns\WithSortable;
@@ -25,15 +26,37 @@ class TaskTable extends Component
     {
         return $table
             ->model(Task::class)
-            ->columnReorderable()
+            ->columnReorderable()                    // [tl! focus]
+            ->alwaysReorderable('sort_order')
+            ->selectable()
+            ->defaultSort('sort_order')
             ->columns([
-                TextColumn::make('name', 'Name'),
-                TextColumn::make('status', 'Status'),
-                TextColumn::make('priority', 'Priority'),
-            ]);
+                TextColumn::make('title')->label('Task')->searchable(),
+                BadgeColumn::make('status')
+                    ->label('Status')
+                    ->colors([
+                        'todo' => 'gray',
+                        'in_progress' => 'info',
+                        'review' => 'warning',
+                        'blocked' => 'danger',
+                        'done' => 'success',
+                    ]),
+                BadgeColumn::make('priority')
+                    ->label('Priority')
+                    ->colors([
+                        'high' => 'danger',
+                        'medium' => 'warning',
+                        'low' => 'success',
+                    ]),
+                TextColumn::make('owner_name')->label('Owner'),
+                TextColumn::make('due_at')->label('Due')->date('M j'),
+            ])
+            ->paginated(false);
     }
 }
 ```
+
+<!-- preview: sortable-columns -->
 
 Users can drag column headers to rearrange them. The body cells reorder automatically to match.
 
@@ -79,7 +102,12 @@ When the user drags a column header:
 1. Alpine.js reads the new header order from `th[data-sortable-column]` attributes
 2. Calls `$wire.reorderColumns(['status', 'name', 'priority'])`
 3. The trait validates column names against the table definition (ignores unknown columns)
-4. Saves via `ReorderableColumnOrder::saveOrder($userId, $modelType, $tableIdentifier, $columnOrder)`
+4. Puts the named columns back into the positions they held between them, so a column the header does not show — toggled off by the user — keeps its place
+5. Saves the full order via `ReorderableColumnOrder::saveOrder($userId, $modelType, $tableIdentifier, $columnOrder)`
+
+The saved order is applied whenever the table is built, not only by the wrapper
+view: the data region re-renders on its own after a sort, a page change or a cell
+save, and it used to fall back to the declared order there.
 
 ### Column name validation
 
@@ -87,6 +115,8 @@ The trait filters incoming column names against the table definition. Only names
 
 - Injection of arbitrary column names from the frontend
 - Stale column names from breaking the table after a column is removed from the definition
+
+A list holding anything but column names — from the request or from a stored row — is ignored instead of throwing.
 
 When loading saved order, columns that no longer exist in the definition are silently skipped. Newly added columns (not present in the saved order) are appended at the end.
 
