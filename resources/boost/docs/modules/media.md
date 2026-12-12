@@ -63,7 +63,19 @@ the other one is behind a warning that names what it will break. See
     'sizes' => ['row' => 96, 'preview' => 1200],
     'directory' => 'thumbnails',
     'queue' => false,               // true, or a queue name, where a worker is actually running
+    'visibility' => null,           // null: each copy as private as its original
+    'responsive' => [
+        'widths' => [],             // e.g. [320, 640, 1280, 1920]: a srcset in widths; empty makes none
+        'conversions' => [],        // one size's own list: ['preview' => [480, 960, 1440]]
+    ],
 ],
+
+'urls' => [
+    'temporary' => false,           // a signed address straight to a private disk that can sign one
+    'expiry' => 60,                 // minutes; the address lasts one to two of them
+],
+
+'tenancy' => 'auto',                // read only while wire-core tenancy is on; see Tenancy below
 
 'navigation' => [
     'group' => 'content',
@@ -74,8 +86,10 @@ the other one is behind a warning that names what it will break. See
 ```
 
 Each block has a section of its own below: [Private Files and Who May See
-Them](#private-files-and-who-may-see-them) for the route, and
-[Thumbnails](#thumbnails) for the sizes and the queue. Three keys have no section
+Them](#private-files-and-who-may-see-them) for the route,
+[Tenancy](#tenancy) for `tenancy`, [Thumbnails](#thumbnails) for the sizes
+and the queue, [Responsive widths](#responsive-widths) for `responsive`, and
+[Signed addresses](#signed-addresses) for `urls`. Three keys have no section
 because there is nothing more to them than the line above:
 
 - **`accepts` and `max_size`** are the library's own upload rules. `accepts`
@@ -91,7 +105,9 @@ because there is nothing more to them than the line above:
   arrived with, the type the browser claimed **and** the type its bytes turn out
   to be, so a page renamed `photo.png` is still refused. A refused upload fails
   with `wire-module-media::messages.refused_type`, and a file a form field had
-  already stored is deleted rather than left on the disk. Empty the list only for
+  already stored in that request is deleted rather than left on the disk. A path
+  is never deleted because a form's state named it: the create page takes only a
+  fresh upload, and refuses a path the client wrote. Empty the list only for
   a library that serves its files from another origin, or only through the
   download route.
 - **`table` and `folders_table`** name where rows live, for an application that
@@ -217,6 +233,15 @@ Or name it as a `media` entry of `wire-core.routes.groups`, which starts from
 (`wire-media.show`, `wire-media.download`), because every file's URL is built
 from them.
 
+**The guard travels with the group.** `Route::wire('media')` puts
+`wire-module-media.route.middleware`, without `web`, on both routes itself, so a
+file stays exactly as private as the config says wherever the call sits — inside
+a group that forgot `auth`, or outside every group. Set the key to `['web']` to
+serve files to anyone with the link, or drop the guard where you place the group
+with `without_middleware: ['auth']` ([the group's own guard](../panels/routing.md#the-groups-own-guard)).
+The prefix is not carried the same way: a bare call answers `/{media}`, so keep
+the `prefix()` around it.
+
 **`automatic` keeps an upgraded application working.** Every installation before
 the group existed had the route without asking for it, and would lose every
 private file's URL the day it stopped being there. So while
@@ -235,6 +260,46 @@ as though it were public.
 Switch the route off and an unpublished disk answers `null` again, deliberately:
 a broken image is a better answer than a public URL for a file somebody meant to
 keep private.
+
+**The route is cached by version.** Every address the library builds carries the
+row's version (`?v=…`), and the bytes under one version never change — replacing
+them moves the version, and so the address. A request for the current version is
+answered `Cache-Control: private, max-age=31536000, immutable`; one without it,
+or for a version that has moved on, keeps the hour it always had. Both carry an
+`ETag` and a `Last-Modified`, and a browser that already holds the copy gets a
+`304` without a byte being read from the disk. `private` throughout, because a
+shared cache holding the file would undo the policy check.
+
+### Signed addresses
+
+Streaming every image of a private S3 library through the application is a
+request per picture. Where the disk can sign an address itself — S3, or a local
+disk that serves its files — the library can hand that out instead:
+
+```php
+'urls' => [ // [tl! focus:3]
+    'temporary' => true,    // WIRE_MEDIA_TEMPORARY_URLS
+    'expiry' => 60,         // WIRE_MEDIA_TEMPORARY_URL_EXPIRY, minutes
+],
+```
+
+`url()`, `previewUrl()` and `widthSrcset()` then answer in this order:
+
+1. **A published disk** (one with a `url` key) — its own address, as before.
+2. **A signed address**, when `temporary` is on, the disk can sign one, and the
+   file may be handed out here: it belongs to the current tenant (see
+   [Tenancy](#tenancy)) and the Media policy allows `view`. A signed address is
+   good for whoever holds it until it expires, so it is only issued where the
+   route would have served the file anyway.
+3. **The route**, for everything else — a disk that cannot sign, another
+   tenant's file however it was loaded, a console or a worker with no tenant —
+   which asks the policy and the tenant again on every fetch.
+
+The expiry is rounded to a window of `expiry` minutes and lasts one to two of
+them, so the same file answers the same address for a while: an address that
+changed on every render would be an image no browser caches. On S3 the address
+also carries `ResponseCacheControl: private, max-age=…`, so the bucket answers
+with the same instruction.
 
 ### A policy
 
@@ -280,6 +345,130 @@ ability nobody defined, so asking it unconditionally would have locked every
 existing library out of its own files the moment it upgraded. Not writing a
 policy is how an application says "this is not access-controlled", and that is
 taken at face value.
+
+## Tenancy
+
+With [tenancy](../start/authorization.md#multi-tenancy) on, every file and
+folder belongs to the company it was created in. Nothing is written for it in
+your application: the module's own models use `BelongsToTenant`, so the scope
+is wire-core's, the one your own tenant-owned models have.
+
+**What it covers.** Every way into the library answers for the current tenant
+only, because every one of them is an Eloquent query on those models:
+
+- the library screen, its search, its folder tree and every action that takes a
+  file's key — opening it, editing, renaming, moving, deleting;
+- the picker, and what `MediaField` draws and saves;
+- the de-duplication on upload: the same bytes uploaded in two companies are two
+  rows, never the other company's row handed back;
+- `HasMedia` — `attachMedia()` and `syncMedia()` skip a key the current tenant
+  cannot see, including one written into rich text as `data-media-id`, so a
+  record is never listed among another company's file's uses;
+- a new file or folder is attributed to the current tenant. With tenancy on and
+  no tenant entered, creating one throws rather than storing a row every scoped
+  query would then hide;
+- two companies may each have a folder called *Invoices*.
+
+**The file route sits outside any tenant zone** — `/wire-media/{media}` is not
+under `/app/{tenant}` — so it does not rely on the scope alone. Inside a tenant
+(a request your resolver answers, or a zone the route is placed in) it is an
+ordinary scoped lookup. Outside one it finds the file in its own company and
+streams it — original, download or a named thumbnail — only to somebody
+`HasTenants::canAccessTenant()` admits to that company, inside that company, so
+the Media policy is asked there too. Anybody else, a file not yet assigned to a
+company, and a company that is gone all get the same **404**, the answer a
+tenant zone gives, so the route does not say which files exist. The URLs do not
+change.
+
+**The queue and the console.** A thumbnail made on a queue runs in the company
+the upload happened in — queued work carries its tenant, and so does every job
+`wire-module-media:thumbnails --queue` dispatches from inside a company's pass.
+A [signed address](#signed-addresses) is only issued for a file of the current
+company; any other gets the route, which checks again. The two commands run
+in no tenant, where a scoped library is empty, so under tenancy they enter each
+company in turn, or only those named:
+
+```bash
+php artisan wire-module-media:thumbnails                    # every company
+php artisan wire-module-media:thumbnails --tenant=acme      # key or route key, repeatable
+php artisan wire-module-media:usage --model="App\Models\Post" --tenant=acme
+```
+
+`usage` matches each record against its own company's library and syncs it in
+that company's pass only, so the model it scans must say whose a record is: a
+model using `BelongsToTenant` is read through its scope, any other is filtered
+on its tenant column, and one with neither is refused rather than linked to
+every company's files in turn.
+
+**The switch.** `tenancy` is read only while `wire-core.tenancy.enabled` is on;
+an application without tenancy never reaches it, reads no column and asks the
+schema nothing.
+
+| `WIRE_MEDIA_TENANCY` | With tenancy on |
+| --- | --- |
+| `auto` (default) | Scoped once the tenant column is migrated; before that, the library works as it did |
+| `true` | Scoped regardless — a missing column is an error rather than a shared library |
+| `false` | One library shared by every company |
+
+**Upgrading an application that already has tenancy on.** Publish the new
+migration (`php artisan vendor:publish --tag=wire-module-media-migrations`) and
+run `php artisan migrate`. It adds a nullable `tenant_id` — the name `wire-core.tenancy.column` gives, and the
+type of your tenant model's key — to both media tables, and makes a folder path
+unique per company. From then on `auto` scopes, and the files already in the
+library, which have no company, are hidden from every company until they are
+given one — the fail-safe, never "visible to all". One command gives them one:
+
+```bash
+php artisan wire-module-media:assign-tenant --dry-run        # the plan, as a table; writes nothing
+php artisan wire-module-media:assign-tenant                  # by usage only
+php artisan wire-module-media:assign-tenant --tenant=acme    # and the rest to acme (key or route key)
+```
+
+- **Usage decides first.** A file attached to records — through `MediaField`,
+  `HasMedia` or a picture inserted into rich text, the links
+  [Where a file is used](#where-a-file-is-used) counts — whose records all
+  belong to one company gets that company, whatever `--tenant` says. A record's
+  company is its tenant column, read through its `BelongsToTenant` scope or off
+  the column. A record of a model without that column, a record whose column is
+  empty and a link to a record that is gone have no say.
+- **`--tenant` assigns the rest** — every row, in a library nothing is attached
+  in. Without it, those rows are listed and left.
+- **A file used by records of several companies is never assigned**, with
+  `--tenant` or without: either answer hides it from the other company's
+  records. Each one is listed with the companies using it. Give each company its
+  own copy — upload the file again inside each and point that company's records
+  at it — or decide yourself:
+  `Media::acrossAllTenants()->whereKey($id)->update(['tenant_id' => …])`.
+- **A folder follows its files.** It gets a company when every file in it and in
+  every folder below it has that one, counting what this run assigns. A folder
+  holding files of several companies, or a file still without one, is listed
+  and left. An empty folder follows its parent, or takes `--tenant` at the root.
+  A folder under another company's folder, and a second folder at a path the
+  company already has — the per-company unique index — are listed instead of
+  failing on the index.
+
+Only rows without a company are read, so a second run changes nothing it has
+already done. It reads in chunks and writes each chunk in one transaction, past
+the scope, and leaves `updated_at` — the version in every file URL — alone. While
+tenancy is off, or the library is shared, it refuses to run.
+
+An application whose library was meant to be shared sets
+`WIRE_MEDIA_TENANCY=false` before migrating and keeps it as it was.
+
+**Outside a tenant zone.** A tenant-scoped library opened where no tenant is
+current — the admin zone, when the tenants live in a zone of their own — has
+nothing to show and nowhere to store a new file. The library screen and the
+picker say so instead of drawing an empty library: the library belongs to a
+tenant, there is none on this page, and the two ways out — open it inside a
+tenant zone, or set `WIRE_MEDIA_TENANCY=false` for one library shared by every
+tenant. A `MediaField` shows the same notice in place of its button
+(`isMissingTenant()`). An upload there — the drop zone, the picker, the create
+page — is refused the way a file of the wrong type is, with
+`wire-module-media::messages.no_tenant_upload` (under `file`, on the create page
+under its field), before anything is stored; it is never the 500 the
+attribution would throw. The file route is unchanged: outside the file's own company it
+answers 404. The notices carry the hook names `media-no-tenant` and
+`media-field-no-tenant`.
 
 ## Thumbnails
 
@@ -334,11 +523,12 @@ colours immediately instead of reflowing forty times as the images land. The
 stored `width` and `height` go onto every `<img>` for the same reason.
 
 **A thumbnail is a convenience, so nothing about it may fail an upload.** A PDF
-has no pixels, an SVG needs no raster copy, a GIF would lose its animation, a
-server may be built without GD, and a remote disk has no local file to read.
-Every one of those leaves `thumb_path` null, and `previewUrl()` falls back to the
-original — so no view needs a second code path and no upload is ever refused for
-it.
+has no pixels, an SVG needs no raster copy, a GIF would lose its animation, and a
+server may be built without GD. Every one of those leaves `thumb_path` null, and
+`previewUrl()` falls back to the original — so no view needs a second code path
+and no upload is ever refused for it. A disk that fails while the copies are
+being written is reported and treated the same way; the backfill below finishes
+the file later.
 
 Between dropping a photograph and seeing it there used to be a spinner — a round
 trip at best, and longer when the thumbnail is made on a queue. The browser
@@ -364,6 +554,117 @@ php artisan wire-module-media:thumbnails --force  # after changing the width
 It chunks, and it reports two numbers: how many it made, and how many it looked
 at. The difference is not a failure to investigate — it is the PDFs.
 
+**It is safe to run again, and to stop half-way.** Each file is finished or left
+as it was: the copies are written first, every write overwrites, and the row is
+updated last, only naming copies that exist. A run without `--force` reads
+nothing for a file that already has everything, so re-running over fifty
+thousand files is cheap. Files whose disk failed — a bucket that timed out — are
+counted, the command exits with a failure so a scheduler notices, and the same
+command again finishes them. `--queue` hands every file to the queue instead;
+there a failing disk releases the job and tries again (three attempts, thirty
+seconds apart) before giving up as quietly as an upload would.
+
+```bash
+php artisan wire-module-media:thumbnails --queue                  # one job per file, in its own tenant
+```
+
+### On S3 and every other disk
+
+The copies are made the same way on every Flysystem disk. The original is read
+through the disk's own stream into a temporary file, resized there, and every
+copy is written back through the disk — with `image/webp` as its content type,
+because a bucket infers nothing, and with the original's visibility, because a
+thumbnail of a private file is as private as the file. Nothing asks the disk for
+a local path; a local disk is read in place only because its adapter is the one
+case where a path is known to be a file. The temporary directory is removed
+whether the work succeeds or throws.
+
+```php
+'thumbnails' => [
+    'visibility' => null,   // [tl! focus] null: the original's; 'public' or 'private' to force one
+],
+```
+
+A bucket with ACLs switched off cannot say what an original's visibility is, and
+then each copy takes the disk's default.
+
+The upload's facts are read the same way. A new upload is hashed and measured
+from its own temporary file — the same bytes, without a round trip to the
+bucket — and a file the create page stored is read through the stream, so
+duplicate detection, the stored dimensions and the average colour work on S3
+exactly as on `public`.
+
+### Responsive widths
+
+The named sizes answer the library's own screens, which know exactly how large
+they draw a picture. A page of your own often does not: a hero that spans the
+viewport on a phone and half of it on a desktop. For that the library can make
+**widths**, and offer them as a `srcset` in width descriptors that the browser
+picks from by the `sizes` you give it:
+
+```php
+'thumbnails' => [
+    'responsive' => [
+        'widths' => [320, 640, 960, 1280, 1920], // [tl! focus:start]
+        'conversions' => [
+            'preview' => [480, 960, 1440],       // this size offers its own list
+        ],                                       // [tl! focus:end]
+    ],
+],
+```
+
+`widths` (`WIRE_MEDIA_WIDTHS`, comma-separated) is made of every image;
+`conversions` gives one named size its own list, which
+`$media->widthSrcset('preview')` offers instead of the global one. A width is
+made once, whichever lists name it.
+
+**Never enlarged.** A width the picture does not have is capped to the picture's
+own: an image 1000 pixels wide asked for `[640, 1280, 1920]` is made at 640 and
+1000, so the largest screen still gets every pixel there is and none are
+invented. The descriptor is the copy's real width — a portrait picture is scaled
+by its width, not by its longest edge.
+
+**Empty by default, and opt-in all the way.** With no widths nothing is made,
+`widthSrcset()` answers `null`, and every `srcset` the library renders stays the
+`1x`/`2x` one it always was. Turning it on needs the migration that adds the
+`responsive_variants` column, then a backfill for the files already there:
+
+```bash
+php artisan migrate
+php artisan wire-module-media:thumbnails --widths             # [tl! focus]
+```
+
+`--widths` fills in the missing widths and leaves the named sizes alone; a plain
+run fills them in too. Remove a width from the list and `--force` deletes its
+copies once the row stops naming them.
+
+```blade
+<img
+    src="{{ $media->previewUrl('preview') }}"
+    srcset="{{ $media->widthSrcset('preview') }}"
+    sizes="(min-width: 1024px) 50vw, 100vw"
+    width="{{ $media->width }}"
+    height="{{ $media->height }}"
+    alt="{{ $media->altText() }}"
+    loading="lazy"
+>
+```
+
+The image entry, the image column and `<x-wire::file-thumb>` take the same pair
+fluently, and give a width srcset the `sizes` from `wire-core.images.sizes`
+(`100vw`) when you name none — see
+[ImageColumn](../table/columns/image.md#responsive-images) and
+[ImageEntry](../core/infolists/entries.md#imageentry). The file's own page uses
+it: its preview offers the widths at `sizes="240px"`. On a private disk every
+width goes through the route as `?variant=640w`, or a
+[signed address](#signed-addresses) where those are on.
+
+| Method | Answers |
+| --- | --- |
+| `widthSrcset(?string $size = null)` | `… 320w, … 640w, …` from the widths made, or `null` |
+| `srcset(string $size)` | `… 1x, … 2x` — the named size and the next one up, as before |
+| `previewUrl(?string $size = null)` | one named size, or `640w` for one width |
+
 ### Using something other than GD
 
 GD is bound by default because most PHP builds have it. An application with
@@ -386,11 +687,10 @@ happens in a canvas in the browser, by the same code the file upload field uses
 to shrink a phone photograph — extended with rotation, a free crop and stepped
 downscaling rather than copied.
 
-**In the browser, and that is a decision.** A server-side editor would inherit
-the thumbnailer's one limitation: `MakeThumbnail` gives up on a disk it cannot
-read a local file from, so an editor built the same way would silently not exist
-on S3 — the configuration a large library is most likely to be on. The browser
-reads a URL, and every disk has one.
+**In the browser, and that is a decision.** A server-side editor would download
+the original for every adjustment and upload every preview of it — on S3, the
+configuration a large library is most likely to be on, a round trip per click.
+The browser reads a URL once, and every disk has one.
 
 Saving has **two outcomes and two buttons**, never a checkbox that changes what
 one button does:
@@ -469,6 +769,54 @@ other.
 Detaching removes the link and leaves the file. Deleting the *file* takes its
 links with it — a link to a file that no longer exists is a broken image on a
 page nobody remembers publishing.
+
+### Records keyed by a ULID or a UUID
+
+`wire_mediables.mediable_id` is an unsigned big integer, which holds an
+auto-incrementing key and nothing else. A model using `HasUlids` or `HasUuids`
+has nowhere to write its link: MySQL and PostgreSQL refuse the insert. When
+one of your models is keyed that way, publish the migration that widens the
+column and run it:
+
+```bash
+php artisan vendor:publish --tag="wire-module-media::string-morph-keys"
+php artisan migrate
+```
+
+It changes the column to a string of 36 characters: a UUID fits, so does a ULID
+(26), and so does every integer key already written, so the links you have keep
+working and integer-keyed models attach exactly as before. The morph index and
+the unique "one file once per collection" index stay on the column. It is
+not part of `wire-module-media:install`, and nothing changes until you run it:
+altering a column on a table that may hold millions of rows is a decision for
+the application, taken once. A second publish rewrites the same file rather than
+adding another, and running it on a column that already holds strings does
+nothing.
+
+```php
+use Illuminate\Database\Eloquent\Concerns\HasUlids;
+use NyonCode\WireModuleMedia\Concerns\HasMedia;
+
+class Invoice extends Model
+{
+    use HasMedia;
+    use HasUlids;
+}
+
+$invoice->attachMedia($scan, 'attachments');
+Invoice::query()->with('allMedia')->whereHas('allMedia')->get();
+```
+
+A record's key is always compared with the column as a string, so one model
+works against either shape of the column on every supported database. The join
+`whereHas()` builds casts the record's key to a string once the column holds
+strings — PostgreSQL refuses to compare a number, or a native `uuid`, with
+text — and whether it does is asked of the schema once per process. Restart
+queue workers and long-running servers after migrating, so they ask again.
+
+Rolling back puts the integer column back, and refuses while any link points at
+a key that is not a number: detach those records' files first, because a ULID
+truncated into an integer column is a link nobody can recreate.
 
 ### Where a file is used
 
@@ -602,9 +950,9 @@ past the policy: handing back a row the user may not `view` would hand them its
 key, its name and its URL in answer to an upload of the same bytes. A copy they
 cannot see becomes a new row of their own.
 
-Checksums are only taken on disks with real files behind them. On S3 the file is
-not pulled back down to hash it — duplicate detection is a convenience, and one
-that downloads every upload twice is not one.
+Checksums are taken on every disk. A new upload is hashed from its own temporary
+file, so S3 costs nothing extra; a file the create page already stored is read
+back through the disk's stream once.
 
 ## What You Get
 

@@ -223,6 +223,19 @@ ImageEntry::make('logo')->disk('public')->defaultImageUrl('/img/placeholder.png'
 ImageEntry::make('gallery')->stacked()->imageSize(40);  // array state → overlapped gallery
 ```
 
+`srcset()` offers each image candidates — a string, or a closure asked per image
+with its own `$state` and the `$record` — and `sizes()` says how wide the entry
+draws it. `sizes` is rendered only beside width candidates (`… 640w`); without
+one, a width srcset gets `wire-core.images.sizes` (default `100vw`). The default
+image never takes a srcset.
+
+```php
+ImageEntry::make('cover_url')
+    ->imageSize(240)
+    ->srcset(fn (Post $record): ?string => $record->cover?->widthSrcset())
+    ->sizes('240px');
+```
+
 ### ImageEntry API
 
 | Method | Description |
@@ -232,6 +245,8 @@ ImageEntry::make('gallery')->stacked()->imageSize(40);  // array state → overl
 | `circular(bool = true)` | Round the image |
 | `stacked(bool = true)` | Overlap multiple images |
 | `defaultImageUrl(?string)` | Fallback when the state is empty |
+| `srcset(string\|Closure\|null)` | Candidates per image; `fn (string $state, $record): ?string` |
+| `sizes(string\|Closure\|null)` | Drawn width for a width srcset — default `wire-core.images.sizes` |
 
 ## ColorEntry
 
@@ -277,8 +292,8 @@ KeyValueEntry::make('meta')
 
 ## HtmlEntry
 
-Stored editor content printed as **markup** rather than as escaped text, with
-every mention in it resolved on render.
+Stored editor content printed as **markup** rather than as escaped text —
+sanitised first, then with every mention in it resolved on render.
 
 ```php
 use NyonCode\WireCore\Infolists\Components\HtmlEntry;
@@ -319,9 +334,28 @@ without it they link through the default zone. See
 [TiptapEditor → Mentions](../../forms/fields/tiptap-editor.md) for the writing
 half.
 
+**The markup is sanitised before it is printed**, against
+[`HtmlPolicy::richContent()`](../foundation/html-policy.md) — everything an
+editor can write, and no script, event handler, `javascript:` link or embedded
+document. A column written before its editor sanitised on save, or by something
+that is not an editor, is safe to show here. A page that allows more (or less)
+says so, and content only trusted authors write may skip it:
+
+```php
+use NyonCode\WireCore\Foundation\Html\HtmlPolicy;
+
+HtmlEntry::make('body')
+    ->sanitizeUsing(fn (HtmlPolicy $policy) => $policy->allowElement('iframe', ['src']))
+
+HtmlEntry::make('terms')
+    ->dangerouslySkipSanitization()   // trusted authors only
+```
+
 ```php
 ->zone(?string $zone)             // the mount point mention links resolve in
-->getRenderedHtml(): string       // the document with every mention resolved
+->sanitizeUsing(HtmlPolicy|Closure|null $policy) // fn (HtmlPolicy $default): HtmlPolicy
+->dangerouslySkipSanitization(bool $condition = true) // print as stored — trusted content only
+->getRenderedHtml(): string       // the document sanitised, with every mention resolved
 ```
 
 ## RepeatableEntry

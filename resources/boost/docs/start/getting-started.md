@@ -11,7 +11,7 @@ This guide covers the production setup for Wire in a Laravel application.
 
 | Dependency | Version |
 |------------|---------|
-| PHP | ^8.2 |
+| PHP | ^8.3 |
 | Laravel | 12.61+ or 13.12+ |
 | Livewire | 4.x |
 | Tailwind CSS | 3.x+ |
@@ -386,10 +386,10 @@ class UserTable extends Component
                 Action::make('edit')
                     ->icon('pencil')
                     ->url(fn (User $r) => route('users.edit', $r)),
-                DeleteAction::make(),
+                DeleteAction::make()->action(fn ($record) => $record->delete()),
             ])
             ->bulkActions([
-                DeleteBulkAction::make(),
+                DeleteBulkAction::make()->action(fn ($records) => $records->each->delete()),
             ])
             ->defaultSort('name')
             ->searchable()

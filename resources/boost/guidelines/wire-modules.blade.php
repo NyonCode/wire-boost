@@ -30,7 +30,8 @@ palette find the area without being told.
 - **A module's screens are a route group the application places, never routed by its provider**:
   `Route::wire('auth-codes')` for the code flows, `Route::wire('tenants')` for company registration and
   invitations, beside `Route::wire('panel')` — in `routes/web.php` inside the application's own group, or as an
-  entry of `wire-core.routes.groups`. Middleware, `can:`, prefix and domain come from that group or entry; the
+  entry of `wire-core.routes.groups`. Middleware, `can:`, prefix and domain come from that group or entry — except the
+  `auth` a guarded group (`tenants`, `media`) requires, which `Route::wire()` adds itself and only `without_middleware` drops; the
   call returns its routes keyed for one screen alone (`Route::wire('tenants')['register']->middleware('can:tenants.create')`,
   or `'routes' => ['register' => ['can' => …]]` in config). Never put these in a `Route::name()` group — mails
   link to their names and it throws. A screen that 404s: check that something places its group. A module
@@ -44,6 +45,29 @@ palette find the area without being told.
   MIME types) is checked against the name, the claimed type and the sniffed bytes, whatever `accepts` says, with the
   `refused_type` message. Never empty it unless the files are served from another origin. Dedup only reuses a row
   the uploader may `view`; the detail panel, rename and picker ask `view` per file.
+- **Media is tenant-owned under tenancy**: `Media` and `MediaFolder` use core's `BelongsToTenant`, switched by
+  `wire-module-media.tenancy` (`WIRE_MEDIA_TENANCY`: `auto` = once the migrated `tenant_id` exists, `true`, `false` =
+  shared library), read only while `wire-core.tenancy.enabled`. The file route stays outside the zone and serves a
+  file only to a `HasTenants` member of its tenant (else 404); `HasMedia` skips keys the tenant cannot see; the
+  `thumbnails`/`usage` commands run per tenant (`--tenant=`). Never query media with `withoutGlobalScopes()` to
+  "fix" an empty library — enter the tenant (`Tenancy::runAs()`), or give rows without one a tenant with
+  `wire-module-media:assign-tenant` (by the records using each file, then `--tenant=`; a file used across tenants
+  is reported, never assigned; `--dry-run` prints the plan). Outside every tenant zone a scoped library renders a
+  "belongs to a tenant" notice (`media-no-tenant`, `media-field-no-tenant`) and refuses uploads with a validation
+  error before storing anything — place it in a tenant zone or set `WIRE_MEDIA_TENANCY=false`.
+- **Media copies work on any disk, S3 included**: originals are read through the disk's stream, resized in a temp file
+  and written back with `image/webp` and the original's visibility (`thumbnails.visibility` overrides). Never call
+  `Storage::path()` on a media disk. Width srcsets are opt-in: `thumbnails.responsive.widths` (`WIRE_MEDIA_WIDTHS`) /
+  `.conversions` (per size), capped to the original — never upscaled — then `php artisan migrate` and
+  `wire-module-media:thumbnails --widths`. Render `$media->widthSrcset(?size)` with a `sizes` (`->srcset()` /
+  `->sizes()` on `ImageEntry`/`ImageColumn`, `sizes=` on @verbatim`<x-wire::file-thumb>`@endverbatim, default `wire-core.images.sizes`);
+  `srcset($size)` stays `1x`/`2x`. `wire-module-media.urls.temporary` signs disk URLs only for the current tenant's
+  file past the policy, else the route. The backfill is retry-safe (`--force` regenerates, `--queue` dispatches).
+- **`HasMedia` on a ULID/UUID-keyed model needs the opt-in migration**: `wire_mediables.mediable_id` is a big
+  integer until `php artisan vendor:publish --tag="wire-module-media::string-morph-keys"` and `migrate` widen it to
+  `string(36)` (indexes and existing integer links kept). Never change the column by hand or swap `allMedia()` for a
+  plain `morphToMany()` — `allMedia()` binds keys as strings and casts the owner key in `whereHas()`, which
+  PostgreSQL needs against the string column.
 - **Fortify owns the security, `wire-module-auth` owns the screens.** Anything Fortify has an answer for
   stays Fortify's. One-time codes are the only authentication this stack owns: four switches under
   `wire-module-auth.codes`, all off by default, each routed by the `auth-codes` group only while on.

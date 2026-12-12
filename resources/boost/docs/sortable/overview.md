@@ -76,7 +76,7 @@ class TaskTable extends Component
 
 | Dependency | Version |
 |------------|---------|
-| PHP | ^8.2 |
+| PHP | ^8.3 |
 | Laravel | 12.61+ or 13.12+ |
 | Livewire | ^4.0 |
 | wire-core | ^2.0 |
@@ -91,6 +91,7 @@ class TaskTable extends Component
 | [Row Reordering](row-sorting.md) | Toggle mode, drag & drop, lifecycle hooks |
 | [Column Reordering](column-sorting.md) | Per-user column ordering, DB persistence |
 | [Board](board.md) | Records in lanes — a kanban, cards dragged between lanes |
+| [Tree](tree.md) | Records under parents — a menu or a page tree, dragged up, down, in and out |
 | [Customization](customization.md) | CSS classes, dark mode, view publishing |
 | [Advanced Usage](advanced.md) | Full example, configuration details, and troubleshooting |
 | [API Reference](api-reference.md) | SortableTable, WithSortable, ReorderableColumnOrder, config |
